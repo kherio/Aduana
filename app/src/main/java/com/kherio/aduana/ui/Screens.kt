@@ -1,5 +1,11 @@
 package com.kherio.aduana.ui
 
+import android.Manifest
+import android.content.pm.PackageManager
+import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -171,6 +177,13 @@ fun RulesScreen(vm: MainViewModel) {
     val apps by vm.apps.collectAsState()
     val names = remember(apps) { apps.associate { it.pkg to it.label } }
     var adding by remember { mutableStateOf(false) }
+    val nflogOn by vm.nflogOn.collectAsState()
+    val notifyOn by vm.notifyOn.collectAsState()
+    val nflogState by vm.nflogState.collectAsState()
+    val ctx = LocalContext.current
+    val permLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted -> vm.setNotify(granted) }
 
     Box(Modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize()) {
@@ -181,6 +194,28 @@ fun RulesScreen(vm: MainViewModel) {
                 OutlinedButton(onClick = { vm.reapply() }) { Text("Reaplicar") }
                 OutlinedButton(onClick = { vm.installBoot() }) { Text("Instalar arranque") }
             }
+            ListItem(
+                headlineContent = { Text("Captura NFLOG") },
+                supportingContent = { Text("Registra conexiones cortas que el sondeo no ve · estado: $nflogState") },
+                trailingContent = { Switch(checked = nflogOn, onCheckedChange = { vm.setNflog(it) }) }
+            )
+            ListItem(
+                headlineContent = { Text("Avisar de apps nuevas") },
+                supportingContent = { Text("Notificación con Bloquear / Permitir la primera vez que una app se conecta (usa un servicio en segundo plano)") },
+                trailingContent = {
+                    Switch(
+                        checked = notifyOn,
+                        onCheckedChange = { on ->
+                            val needsPerm = on && Build.VERSION.SDK_INT >= 33 &&
+                                ctx.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) !=
+                                PackageManager.PERMISSION_GRANTED
+                            if (needsPerm) permLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                            else vm.setNotify(on)
+                        }
+                    )
+                }
+            )
+            HorizontalDivider()
             if (rules.isEmpty()) {
                 Empty("Sin reglas. Pulsa + o bloquea desde \"En vivo\" / \"Apps\".")
             } else {

@@ -3,6 +3,7 @@ package com.kherio.aduana.net
 import android.content.Context
 import com.topjohnwu.superuser.Shell
 import java.net.InetAddress
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * Reads the kernel socket tables (/proc/net/{tcp,tcp6,udp,udp6}) through a root shell
@@ -13,9 +14,9 @@ import java.net.InetAddress
  */
 class ConnectionMonitor(ctx: Context) {
     private val pm = ctx.applicationContext.packageManager
-    private val names = HashMap<Int, Pair<String?, String>>()
+    private val names = ConcurrentHashMap<Int, Pair<String?, String>>()
 
-    private fun appFor(uid: Int): Pair<String?, String> = names.getOrPut(uid) {
+    fun appFor(uid: Int): Pair<String?, String> = names.getOrPut(uid) {
         @Suppress("DEPRECATION")
         val pkgs = pm.getPackagesForUid(uid)
         if (pkgs.isNullOrEmpty()) {

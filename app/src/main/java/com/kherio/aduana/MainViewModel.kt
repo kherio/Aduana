@@ -10,67 +10,60 @@ import com.kherio.aduana.data.Rule
 import com.kherio.aduana.data.isAppRule
 import com.kherio.aduana.net.AppItem
 import com.kherio.aduana.net.Conn
-import com.kherio.aduana.net.ConnectionMonitor
 import com.kherio.aduana.net.IptablesEngine
 import com.kherio.aduana.net.LogEntry
-import com.topjohnwu.superuser.Shell
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.stateIn
-import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
 class MainViewModel(app: Application) : AndroidViewModel(app) {
     private val ctx = app.applicationContext
     private val dao = AppDatabase.get(ctx).rules()
-    private val monitor = ConnectionMonitor(ctx)
+
+    init {
+        Engine.init(ctx)
+    }
 
     val rules: StateFlow<List<Rule>> =
         dao.all().stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
-    val connections = MutableStateFlow<List<Conn>>(emptyList())
-    val log = MutableStateFlow<List<LogEntry>>(emptyList())
+
+    // Live data comes from the process-wide Engine (shared with the background service).
+    val connections: StateFlow<List<Conn>> = Engine.connections
+    val log: StateFlow<List<LogEntry>> = Engine.log
+    val rootOk: StateFlow<Boolean?> = Engine.rootOk
+    val nflogState: StateFlow<String> = Engine.nflogState
+
     val apps = MutableStateFlow<List<AppItem>>(emptyList())
-    val rootOk = MutableStateFlow<Boolean?>(null)
     val status = MutableStateFlow<String?>(null)
+    val nflogOn = MutableStateFlow(Prefs.nflogEnabled(ctx))
+    val notifyOn = MutableStateFlow(Prefs.notifyEnabled(ctx))
 
-    private val seen = HashSet<String>()
-    private var job: Job? = null
+    private var acquired = false
 
-    /** Called from onStart: polls the socket tables every 2 s while the UI is visible. */
+    /** Called from onStart: the engine polls while the UI is visible. */
     fun start() {
-        if (job?.isActive == true) return
-        job = viewModelScope.launch(Dispatchers.IO) {
-            rootOk.value = Shell.getShell().isRoot
-            if (apps.value.isEmpty()) loadApps()
-            while (isActive) {
-                if (rootOk.value == true) refresh()
-                delay(2000)
-            }
+        if (!acquired) {
+            acquired = true
+            Engine.acquire()
+        }
+        if (apps.value.isEmpty()) {
+            viewModelScope.launch(Dispatchers.IO) { loadApps() }
         }
     }
 
     /** Called from onStop. */
     fun stop() {
-        job?.cancel()
+        if (acquired) {
+            acquired = false
+            Engine.release()
+        }
     }
 
     fun clearStatus() {
         status.value = null
-    }
-
-    private fun refresh() {
-        val snap = monitor.snapshot()
-        connections.value = snap
-        val fresh = snap.filter { seen.add(it.key) }
-        if (fresh.isNotEmpty()) {
-            val now = System.currentTimeMillis()
-            log.value = (fresh.map { LogEntry(now, it.label, it.pkg, it.proto, it.remote()) } + log.value)
-                .take(500)
-        }
     }
 
     @Suppress("DEPRECATION")
@@ -83,6 +76,30 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             }
             .map { AppItem(it.packageName, it.loadLabel(pm).toString()) }
             .sortedBy { it.label.lowercase() }
+    }
+
+    // ---- settings ------------------------------------------------------------------------
+
+    fun setNflog(on: Boolean) {
+        Prefs.setNflogEnabled(ctx, on)
+        nflogOn.value = on
+        viewModelScope.launch(Dispatchers.IO) {
+            applyRules() // adds / removes the NFLOG rule
+            Engine.restartReader()
+        }
+    }
+
+    fun setNotify(on: Boolean) {
+        Prefs.setNotifyEnabled(ctx, on)
+        notifyOn.value = on
+        if (on) {
+            // Apps already talking to the network are considered known; only new ones notify.
+            val known = connections.value.mapNotNull { it.pkg } + log.value.mapNotNull { it.pkg }
+            Prefs.seedKnown(ctx, known)
+            MonitorService.start(ctx)
+        } else {
+            MonitorService.stop(ctx)
+        }
     }
 
     // ---- rules ---------------------------------------------------------------------------
@@ -129,7 +146,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private suspend fun applyRules() {
-        status.value = IptablesEngine.apply(ctx, dao.allOnce()).message
+        status.value = IptablesEngine.apply(ctx, dao.allOnce(), Prefs.nflogEnabled(ctx)).message
     }
 
     fun panic() {

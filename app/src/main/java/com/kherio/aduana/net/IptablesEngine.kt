@@ -14,6 +14,7 @@ import java.io.File
  */
 object IptablesEngine {
     const val CHAIN = "ADUANA_OUT"
+    const val NFLOG_GROUP = 17
     private const val DATA_DIR = "/data/adb/aduana"
     private const val MODULE_DIR = "/data/adb/modules/aduana"
 
@@ -25,7 +26,7 @@ object IptablesEngine {
     fun isValidIp(s: String) = IP_RE.matches(s)
     fun isValidPort(s: String) = PORT_RE.matches(s)
 
-    fun buildScript(rules: List<Rule>, uidOf: (String) -> Int?): List<String> {
+    fun buildScript(rules: List<Rule>, uidOf: (String) -> Int?, nflog: Boolean): List<String> {
         val cmds = ArrayList<String>()
         // ALLOW rules first so they work as exceptions to later BLOCK rules.
         val ordered = rules.filter { it.enabled }.sortedBy { if (it.action == "ALLOW") 0 else 1 }
@@ -34,6 +35,11 @@ object IptablesEngine {
             cmds += "$t -w -F $CHAIN"
             cmds += "$t -w -C OUTPUT -j $CHAIN 2>/dev/null || $t -w -I OUTPUT 1 -j $CHAIN"
             cmds += "$t -w -A $CHAIN -o lo -j RETURN"
+            if (nflog) {
+                // Non-terminating: logs every NEW outbound connection (even ones blocked below).
+                cmds += "$t -w -A $CHAIN -m conntrack --ctstate NEW " +
+                    "-j NFLOG --nflog-group $NFLOG_GROUP"
+            }
             for (r in ordered) cmds += ruleCmds(t, r, uidOf)
         }
         return cmds
@@ -76,7 +82,7 @@ object IptablesEngine {
         }
     }
 
-    fun apply(ctx: Context, rules: List<Rule>): ApplyResult {
+    fun apply(ctx: Context, rules: List<Rule>, nflog: Boolean): ApplyResult {
         val pm = ctx.packageManager
         val uidOf: (String) -> Int? = { pkg ->
             try {
@@ -85,7 +91,7 @@ object IptablesEngine {
                 null
             }
         }
-        val cmds = buildScript(rules, uidOf)
+        val cmds = buildScript(rules, uidOf, nflog)
         val res = Shell.cmd(*cmds.toTypedArray()).exec()
 
         // Keep a copy of the script so the boot module can restore it.
@@ -105,6 +111,10 @@ object IptablesEngine {
             ApplyResult(false, "Errores al aplicar: " + res.err.take(2).joinToString(" | "))
         }
     }
+
+    /** True if the IPv4 chain currently contains the NFLOG logging rule. */
+    fun hasNflogRule(): Boolean =
+        Shell.cmd("iptables -w -S $CHAIN 2>/dev/null").exec().out.any { it.contains("NFLOG") }
 
     /** Panic button: remove the chain and its hook (IPv4 and IPv6). */
     fun clear(): ApplyResult {
