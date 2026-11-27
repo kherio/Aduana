@@ -47,7 +47,8 @@ Kotlin + Jetpack Compose + Room + [libsu](https://github.com/topjohnwu/libsu).
 
 ## Releases
 
-Pushing a tag `vX.Y.Z` runs `release.yml`: it builds the NFLOG helper, builds a **signed** release
+Changing `RELEASE_VERSION` on `main` (or pushing a tag `vX.Y.Z`, or running the workflow by hand)
+runs `release.yml`: it builds the NFLOG helper, builds a **signed** release
 APK (`versionName` comes from the tag, `versionCode = major*10000 + minor*100 + patch`) and publishes it as a
 GitHub Release. Release notes are taken from `.github/release-notes/vX.Y.Z.md` if present.
 
