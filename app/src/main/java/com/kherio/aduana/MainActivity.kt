@@ -11,12 +11,14 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.DateRange
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -47,6 +49,8 @@ import com.kherio.aduana.ui.AppsScreen
 import com.kherio.aduana.ui.LiveScreen
 import com.kherio.aduana.ui.LogScreen
 import com.kherio.aduana.ui.RulesScreen
+import com.kherio.aduana.ui.SettingsScreen
+import com.kherio.aduana.ui.UpdateBar
 
 class MainActivity : ComponentActivity() {
     private val vm: MainViewModel by viewModels()
@@ -98,7 +102,8 @@ private fun Root(vm: MainViewModel) {
         "En vivo" to Icons.Filled.Refresh,
         "Apps" to Icons.Filled.Menu,
         "Reglas" to Icons.Filled.Lock,
-        "Registro" to Icons.Filled.DateRange
+        "Registro" to Icons.Filled.DateRange,
+        "Ajustes" to Icons.Filled.Settings
     )
 
     Scaffold(
@@ -122,15 +127,19 @@ private fun Root(vm: MainViewModel) {
         },
         snackbarHost = { SnackbarHost(snack) }
     ) { pad ->
-        Box(Modifier.fillMaxSize().padding(pad)) {
-            if (root == false) {
-                NoRoot()
-            } else {
-                when (tab) {
-                    0 -> LiveScreen(vm)
-                    1 -> AppsScreen(vm)
-                    2 -> RulesScreen(vm)
-                    else -> LogScreen(vm)
+        Column(Modifier.fillMaxSize().padding(pad)) {
+            UpdateBar(vm)
+            Box(Modifier.fillMaxWidth().weight(1f)) {
+                if (root == false) {
+                    NoRoot()
+                } else {
+                    when (tab) {
+                        0 -> LiveScreen(vm)
+                        1 -> AppsScreen(vm)
+                        2 -> RulesScreen(vm)
+                        3 -> LogScreen(vm)
+                        else -> SettingsScreen(vm)
+                    }
                 }
             }
         }

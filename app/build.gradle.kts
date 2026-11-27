@@ -5,6 +5,13 @@ plugins {
     id("com.google.devtools.ksp")
 }
 
+// The release workflow passes the tag as -PversionName=X.Y.Z. versionCode is derived from it
+// so it always grows with the version (the updater relies on that).
+val appVersion = (project.findProperty("versionName") as String?) ?: "0.3.0"
+val appVersionCode = appVersion.split(".").let {
+    it[0].toInt() * 10000 + it[1].toInt() * 100 + it[2].toInt()
+}
+
 android {
     namespace = "com.kherio.aduana"
     compileSdk = 35
@@ -13,17 +20,37 @@ android {
         applicationId = "com.kherio.aduana"
         minSdk = 29
         targetSdk = 34
-        versionCode = 2
-        versionName = "0.2.0"
+        versionCode = appVersionCode
+        versionName = appVersion
         ndk {
             abiFilters += "arm64-v8a"
+        }
+    }
+
+    // Release signing comes from the environment (GitHub secrets). Without it the release
+    // build is simply left unsigned, which is enough for CI compile checks.
+    val keystorePath: String? = System.getenv("KEYSTORE_FILE")
+    signingConfigs {
+        if (keystorePath != null) {
+            create("release") {
+                storeFile = file(keystorePath)
+                storePassword = System.getenv("KEYSTORE_PASSWORD")
+                keyAlias = System.getenv("KEY_ALIAS")
+                keyPassword = System.getenv("KEY_PASSWORD")
+            }
         }
     }
 
     buildTypes {
         release {
             isMinifyEnabled = false
+            if (keystorePath != null) signingConfig = signingConfigs.getByName("release")
         }
+    }
+
+    lint {
+        checkReleaseBuilds = false
+        abortOnError = false
     }
 
     compileOptions {

@@ -5,7 +5,7 @@ Kotlin + Jetpack Compose + Room + [libsu](https://github.com/topjohnwu/libsu).
 
 > Working name. Package: `com.kherio.aduana`.
 
-## What it does (v0.2)
+## What it does
 
 - **Live**: every active outbound TCP/UDP connection, mapped to the app that owns it
   (read from `/proc/net/{tcp,tcp6,udp,udp6}` through a root shell, refreshed every 2 s).
@@ -25,7 +25,10 @@ Kotlin + Jetpack Compose + Room + [libsu](https://github.com/topjohnwu/libsu).
 - **Install boot module** writes a tiny module to `/data/adb/modules/aduana` that re-applies the
   rules after every reboot.
 - **Disable** (top bar) removes the chain and hook instantly. Saved rules are kept.
-- The app has no `INTERNET` permission on purpose.
+- **Self-updater** (Settings tab): checks the latest GitHub Release, downloads the APK and installs it
+  silently as root. Android only accepts the update if it is signed with the same key as the
+  installed app. Can be set to "notify only". The `INTERNET` permission exists only for this and
+  talks only to `api.github.com` / GitHub's release downloads.
 
 ## Requirements
 
@@ -42,7 +45,17 @@ Kotlin + Jetpack Compose + Room + [libsu](https://github.com/topjohnwu/libsu).
   in the kernel; the Rules tab shows the helper state.
 - No auto-start of the background service at boot yet (rules themselves are restored at boot).
 
+## Releases
+
+Pushing a tag `vX.Y.Z` runs `release.yml`: it builds the NFLOG helper, builds a **signed** release
+APK (`versionName` comes from the tag, `versionCode = major*10000 + minor*100 + patch`) and publishes it as a
+GitHub Release. Release notes are taken from `.github/release-notes/vX.Y.Z.md` if present.
+
+Required repository secrets (Settings → Secrets and variables → Actions):
+`KEYSTORE_BASE64`, `KEYSTORE_PASSWORD`, `KEY_ALIAS`, `KEY_PASSWORD`.
+**Keep a backup of the keystore**: if it is lost, installed apps can no longer be updated.
+
 ## Build
 
-GitHub Actions builds a debug APK on every push (artifact `aduana-debug`).
+`build.yml` compiles every push/PR (unsigned release build, no artifact).
 Locally: `gradle assembleDebug` (Gradle 8.10+, JDK 17, Android SDK 35), or open it in Android Studio.

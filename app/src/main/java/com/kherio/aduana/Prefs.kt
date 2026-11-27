@@ -13,6 +13,12 @@ object Prefs {
     fun notifyEnabled(c: Context): Boolean = sp(c).getBoolean("notify", false)
     fun setNotifyEnabled(c: Context, v: Boolean) = sp(c).edit().putBoolean("notify", v).apply()
 
+    fun autoUpdateEnabled(c: Context): Boolean = sp(c).getBoolean("auto_update", true)
+    fun setAutoUpdateEnabled(c: Context, v: Boolean) = sp(c).edit().putBoolean("auto_update", v).apply()
+
+    fun lastUpdateCheck(c: Context): Long = sp(c).getLong("last_update_check", 0L)
+    fun setLastUpdateCheck(c: Context, t: Long) = sp(c).edit().putLong("last_update_check", t).apply()
+
     private fun known(c: Context): Set<String> = sp(c).getStringSet("known", emptySet()) ?: emptySet()
 
     /** Marks [pkg] as already seen. Returns true if it was new. */

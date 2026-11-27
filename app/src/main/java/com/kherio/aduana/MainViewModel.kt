@@ -12,6 +12,7 @@ import com.kherio.aduana.net.AppItem
 import com.kherio.aduana.net.Conn
 import com.kherio.aduana.net.IptablesEngine
 import com.kherio.aduana.net.LogEntry
+import com.kherio.aduana.update.Updater
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -40,6 +41,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     val status = MutableStateFlow<String?>(null)
     val nflogOn = MutableStateFlow(Prefs.nflogEnabled(ctx))
     val notifyOn = MutableStateFlow(Prefs.notifyEnabled(ctx))
+    val autoUpdate = MutableStateFlow(Prefs.autoUpdateEnabled(ctx))
+    val updateState: StateFlow<Updater.State> = Updater.state
 
     private var acquired = false
 
@@ -51,6 +54,12 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
         if (apps.value.isEmpty()) {
             viewModelScope.launch(Dispatchers.IO) { loadApps() }
+        }
+        if (!Updater.autoCheckDone) {
+            Updater.autoCheckDone = true
+            if (System.currentTimeMillis() - Prefs.lastUpdateCheck(ctx) > Updater.CHECK_INTERVAL_MS) {
+                checkUpdates()
+            }
         }
     }
 
@@ -76,6 +85,28 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             }
             .map { AppItem(it.packageName, it.loadLabel(pm).toString()) }
             .sortedBy { it.label.lowercase() }
+    }
+
+    // ---- updates -------------------------------------------------------------------------
+
+    /** Looks for a newer release; installs it right away if auto-update is on. */
+    fun checkUpdates() {
+        viewModelScope.launch {
+            Updater.check(ctx)
+            val s = Updater.state.value
+            if (s is Updater.State.Available && autoUpdate.value) Updater.install(ctx, s)
+        }
+    }
+
+    fun installUpdate(a: Updater.State.Available) {
+        viewModelScope.launch { Updater.install(ctx, a) }
+    }
+
+    fun dismissUpdate() = Updater.dismiss()
+
+    fun setAutoUpdate(on: Boolean) {
+        Prefs.setAutoUpdateEnabled(ctx, on)
+        autoUpdate.value = on
     }
 
     // ---- settings ------------------------------------------------------------------------
