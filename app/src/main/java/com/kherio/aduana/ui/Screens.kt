@@ -1,5 +1,6 @@
 package com.kherio.aduana.ui
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -60,21 +61,73 @@ private fun Empty(text: String) {
 @Composable
 fun LiveScreen(vm: MainViewModel) {
     val conns by vm.connections.collectAsState()
+    val grouped by vm.liveGrouped.collectAsState()
     var target by remember { mutableStateOf<Conn?>(null) }
+    var blockApp by remember { mutableStateOf<Conn?>(null) }
+    var expanded by remember { mutableStateOf<Set<String>>(emptySet()) }
 
-    if (conns.isEmpty()) {
-        Empty("Sin conexiones activas (o esperando datos…)")
-    } else {
-        LazyColumn(Modifier.fillMaxSize()) {
-            items(conns, key = { it.key }) { c ->
-                ListItem(
-                    headlineContent = { Text(c.label) },
-                    supportingContent = { Text("${c.proto} → ${c.remote()}  ·  ${c.state}") },
-                    trailingContent = {
-                        TextButton(onClick = { target = c }) { Text("Bloquear") }
+    Column(Modifier.fillMaxSize()) {
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            FilterChip(selected = grouped, onClick = { vm.setLiveGrouped(true) }, label = { Text("Por app") })
+            FilterChip(selected = !grouped, onClick = { vm.setLiveGrouped(false) }, label = { Text("Lista") })
+            Text(
+                "${conns.size} conexiones",
+                style = MaterialTheme.typography.labelMedium,
+                modifier = Modifier.padding(start = 4.dp)
+            )
+        }
+        HorizontalDivider()
+
+        if (conns.isEmpty()) {
+            Empty("Sin conexiones activas (o esperando datos…)")
+        } else if (!grouped) {
+            LazyColumn(Modifier.fillMaxSize()) {
+                items(conns, key = { it.key }) { c ->
+                    ConnRow(c) { target = c }
+                }
+            }
+        } else {
+            // One group per app (apps without a package name are grouped by UID).
+            val groups = remember(conns) {
+                conns.groupBy { it.pkg ?: "uid:${it.uid}" }.entries.toList()
+            }
+            LazyColumn(Modifier.fillMaxSize()) {
+                groups.forEach { (gk, list) ->
+                    val open = gk in expanded
+                    val first = list.first()
+                    item(key = "g:$gk") {
+                        ListItem(
+                            headlineContent = { Text(first.label) },
+                            supportingContent = {
+                                val tcp = list.count { it.proto == "TCP" }
+                                Text(
+                                    "${list.size} conexiones · " +
+                                        "${list.map { it.remoteIp }.distinct().size} destinos · " +
+                                        "$tcp TCP, ${list.size - tcp} UDP"
+                                )
+                            },
+                            leadingContent = { Text(if (open) "▾" else "▸") },
+                            trailingContent = {
+                                if (first.pkg != null) {
+                                    TextButton(onClick = { blockApp = first }) { Text("Bloquear") }
+                                }
+                            },
+                            modifier = Modifier.clickable {
+                                expanded = if (open) expanded - gk else expanded + gk
+                            }
+                        )
+                        HorizontalDivider()
                     }
-                )
-                HorizontalDivider()
+                    if (open) {
+                        items(list, key = { "c:" + it.key }) { c ->
+                            Box(Modifier.padding(start = 24.dp)) { ConnRow(c, showApp = false) { target = c } }
+                        }
+                    }
+                }
             }
         }
     }
@@ -102,6 +155,30 @@ fun LiveScreen(vm: MainViewModel) {
             dismissButton = { TextButton(onClick = { target = null }) { Text("Cancelar") } }
         )
     }
+
+    blockApp?.let { c ->
+        AlertDialog(
+            onDismissRequest = { blockApp = null },
+            title = { Text("¿Bloquear ${c.label}?") },
+            text = { Text("Se cortará toda su red (Wi-Fi y datos). Puedes deshacerlo en Apps o Reglas.") },
+            confirmButton = {
+                TextButton(onClick = { vm.blockConn(c, 0); blockApp = null }) { Text("Bloquear") }
+            },
+            dismissButton = { TextButton(onClick = { blockApp = null }) { Text("Cancelar") } }
+        )
+    }
+}
+
+@Composable
+private fun ConnRow(c: Conn, showApp: Boolean = true, onBlock: () -> Unit) {
+    ListItem(
+        headlineContent = { Text(if (showApp) c.label else c.remote()) },
+        supportingContent = {
+            Text(if (showApp) "${c.proto} → ${c.remote()}  ·  ${c.state}" else "${c.proto}  ·  ${c.state}")
+        },
+        trailingContent = { TextButton(onClick = onBlock) { Text("Bloquear") } }
+    )
+    HorizontalDivider()
 }
 
 // ---------------------------------------------------------------------------------------

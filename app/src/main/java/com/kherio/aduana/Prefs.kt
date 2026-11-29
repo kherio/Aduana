@@ -13,6 +13,9 @@ object Prefs {
     fun notifyEnabled(c: Context): Boolean = sp(c).getBoolean("notify", false)
     fun setNotifyEnabled(c: Context, v: Boolean) = sp(c).edit().putBoolean("notify", v).apply()
 
+    fun liveGrouped(c: Context): Boolean = sp(c).getBoolean("live_grouped", true)
+    fun setLiveGrouped(c: Context, v: Boolean) = sp(c).edit().putBoolean("live_grouped", v).apply()
+
     fun autoUpdateEnabled(c: Context): Boolean = sp(c).getBoolean("auto_update", true)
     fun setAutoUpdateEnabled(c: Context, v: Boolean) = sp(c).edit().putBoolean("auto_update", v).apply()
 

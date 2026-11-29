@@ -42,6 +42,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     val nflogOn = MutableStateFlow(Prefs.nflogEnabled(ctx))
     val notifyOn = MutableStateFlow(Prefs.notifyEnabled(ctx))
     val autoUpdate = MutableStateFlow(Prefs.autoUpdateEnabled(ctx))
+    val liveGrouped = MutableStateFlow(Prefs.liveGrouped(ctx))
     val updateState: StateFlow<Updater.State> = Updater.state
 
     private var acquired = false
@@ -103,6 +104,11 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun dismissUpdate() = Updater.dismiss()
+
+    fun setLiveGrouped(on: Boolean) {
+        Prefs.setLiveGrouped(ctx, on)
+        liveGrouped.value = on
+    }
 
     fun setAutoUpdate(on: Boolean) {
         Prefs.setAutoUpdateEnabled(ctx, on)
