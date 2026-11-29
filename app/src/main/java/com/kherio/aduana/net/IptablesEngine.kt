@@ -65,8 +65,10 @@ object IptablesEngine {
         val cmds = ArrayList<String>()
         val positions = ArrayList<Pos>()
         // ALLOW rules first so they work as exceptions to later BLOCK rules.
+        val now = System.currentTimeMillis()
         val ordered = rules
             .filter { it.enabled && (!it.screenOffOnly || o.screenOff) }
+            .filter { it.expiresAt == null || it.expiresAt > now }
             .sortedBy { if (it.action == "ALLOW") 0 else 1 }
 
         for (t in listOf("iptables", "ip6tables")) {
@@ -93,7 +95,10 @@ object IptablesEngine {
                 }
             }
             for (r in ordered) {
-                for (c in ruleCmds(t, r, uidOf, domainIps)) add(c, r.id)
+                // Rules with an expiry carry a time guard, so the stored script (boot, watcher)
+                // skips them once they are over.
+                val guard = r.expiresAt?.let { "[ \"\$(date +%s)\" -lt ${it / 1000} ] && " } ?: ""
+                for (c in ruleCmds(t, r, uidOf, domainIps)) add(guard + c, r.id)
             }
             if (o.strict) {
                 // Whitelist mode: ALLOW rules above act as the whitelist, every other app is rejected.
@@ -109,7 +114,23 @@ object IptablesEngine {
                 cmds += "$t -w -A $CHAIN_IN -p udp --sport 53 -j NFLOG --nflog-group $DNS_GROUP"
             }
         }
+        cmds += watcherCmds(ordered.mapNotNull { it.expiresAt }.filter { it > now }.map { it / 1000 }.sorted())
         return Built(cmds, positions)
+    }
+
+    private const val WATCH_PID = "$DATA_DIR/expire.pid"
+
+    /**
+     * Re-runs the stored script at each expiry so temporary rules end on time even with the app
+     * closed. Every apply replaces the previous watcher (pid file, checked by its argv[0]).
+     */
+    private fun watcherCmds(expiries: List<Long>): List<String> {
+        val kill = "[ -f $WATCH_PID ] && grep -q aduana_watch /proc/\$(cat $WATCH_PID)/cmdline " +
+            "2>/dev/null && kill \$(cat $WATCH_PID)"
+        if (expiries.isEmpty()) return listOf(kill)
+        val body = "echo \$\$ > $WATCH_PID; for t in ${expiries.distinct().joinToString(" ")}; do " +
+            "n=\$(date +%s); if [ \$t -gt \$n ]; then sleep \$((t-n+1)); sh $DATA_DIR/apply.sh; fi; done"
+        return listOf(kill, "nohup sh -c '$body' aduana_watch >/dev/null 2>&1 </dev/null &")
     }
 
     private fun ruleCmds(
@@ -201,7 +222,10 @@ object IptablesEngine {
             "chmod 755 $DATA_DIR/apply.sh"
         ).exec()
 
-        val active = rules.count { it.enabled && (!it.screenOffOnly || o.screenOff) }
+        val nowMs = System.currentTimeMillis()
+        val active = rules.count {
+            it.enabled && (!it.screenOffOnly || o.screenOff) && (it.expiresAt == null || it.expiresAt > nowMs)
+        }
         return if (res.err.isEmpty()) {
             savePositions(ctx, built.positions)
             val extra = if (o.strict) " · modo estricto" else ""
@@ -290,6 +314,7 @@ object IptablesEngine {
             cmds += "$t -w -F $CHAIN_IN 2>/dev/null"
             cmds += "$t -w -X $CHAIN_IN 2>/dev/null"
         }
+        cmds += watcherCmds(emptyList())
         Shell.cmd(*cmds.toTypedArray()).exec()
         return ApplyResult(true, "Firewall desactivado (las reglas guardadas se conservan)")
     }

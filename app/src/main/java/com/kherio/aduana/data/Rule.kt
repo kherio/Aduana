@@ -38,7 +38,9 @@ data class Rule(
     val enabled: Boolean = true,
     val note: String = "",
     val domain: String? = null,
-    val screenOffOnly: Boolean = false
+    val screenOffOnly: Boolean = false,
+    /** Epoch millis after which the rule no longer applies (null = permanent). */
+    val expiresAt: Long? = null
 )
 
 /** "Block this app on this interface" rule created by the Apps tab switches. */
@@ -132,7 +134,7 @@ interface HostDao {
 
 @Database(
     entities = [Rule::class, LogRow::class, HostRow::class],
-    version = 2,
+    version = 3,
     exportSchema = false
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -162,10 +164,16 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        private val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE rules ADD COLUMN expiresAt INTEGER")
+            }
+        }
+
         fun get(ctx: Context): AppDatabase = instance ?: synchronized(this) {
             instance ?: Room.databaseBuilder(
                 ctx.applicationContext, AppDatabase::class.java, "aduana.db"
-            ).addMigrations(MIGRATION_1_2).build().also { instance = it }
+            ).addMigrations(MIGRATION_1_2, MIGRATION_2_3).build().also { instance = it }
         }
     }
 }

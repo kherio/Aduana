@@ -15,6 +15,8 @@ import com.kherio.aduana.net.Conn
 import com.kherio.aduana.net.IptablesEngine
 import com.kherio.aduana.net.Listener
 import com.kherio.aduana.net.LogEntry
+import com.kherio.aduana.net.TrafficStats
+import com.kherio.aduana.net.Usage
 import com.kherio.aduana.update.Updater
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -148,6 +150,27 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch(Dispatchers.IO) { applyRules() }
     }
 
+    val traffic = MutableStateFlow<List<Usage>>(emptyList())
+    val trafficBusy = MutableStateFlow(false)
+
+    /** days = 1 means since midnight; otherwise the last N days. */
+    fun loadTraffic(days: Int) {
+        viewModelScope.launch(Dispatchers.IO) {
+            trafficBusy.value = true
+            val now = System.currentTimeMillis()
+            val from = if (days <= 1) {
+                java.util.Calendar.getInstance().apply {
+                    set(java.util.Calendar.HOUR_OF_DAY, 0)
+                    set(java.util.Calendar.MINUTE, 0)
+                    set(java.util.Calendar.SECOND, 0)
+                    set(java.util.Calendar.MILLISECOND, 0)
+                }.timeInMillis
+            } else now - days * 86_400_000L
+            traffic.value = TrafficStats.query(ctx, from, now)
+            trafficBusy.value = false
+        }
+    }
+
     fun setNotify(on: Boolean) {
         Prefs.setNotifyEnabled(ctx, on)
         notifyOn.value = on
@@ -209,7 +232,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
      * mode 0: whole app; 1: app -> this destination; 2: any app -> this destination;
      * 3: app -> this domain; 4: any app -> this domain.
      */
-    fun blockConn(c: Conn, mode: Int) {
+    fun blockConn(c: Conn, mode: Int, durationMs: Long? = null) {
         if (mode != 2 && mode != 4 && c.pkg == null) return // never build an app rule without a package
         val dom = c.host?.let { IptablesEngine.normalizeDomain(it) }
         if ((mode == 3 || mode == 4) && dom == null) return
@@ -220,7 +243,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             3 -> Rule(pkg = c.pkg, domain = dom, note = "dominio")
             else -> Rule(domain = dom, note = "dominio")
         }
-        addRule(rule)
+        addRule(rule.copy(expiresAt = durationMs?.let { System.currentTimeMillis() + it }))
     }
 
     /** Fresh domain resolution when a rule with a domain is added or re-applied. */

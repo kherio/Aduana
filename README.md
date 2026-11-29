@@ -22,6 +22,11 @@ Kotlin + Jetpack Compose + Room + [libsu](https://github.com/topjohnwu/libsu).
   domain (and its sub-domains) by resolving it and by every IP learned for it; the firewall is
   re-applied automatically when a new IP shows up. Limits: encrypted DNS (DoH/DoT) is not seen
   (SNI still is), QUIC/HTTP3 has no SNI capture, and a shared CDN IP blocks every site behind it.
+- **Temporary blocks**: any block (from Live or a new rule) can last 15 min, 1 h, 8 h, 24 h or be
+  permanent. Expiry is enforced by the stored script itself (a time guard on each rule plus a small
+  root watcher that re-runs it), so it works with the app closed and after a reboot.
+- **Traffic tab**: per-app download / upload, split Wi-Fi / mobile, for today / 7 / 30 days
+  (Android NetworkStats; the usage-access permission is granted automatically through root).
 - **Strict (whitelist) mode**: Apps tab / Settings switch / Quick Settings tile. Only apps marked
   *Allow* (plus Aduana itself and system UIDs < 10000) can reach the network.
 - **Screen-off rules**: any rule can be limited to the time the screen is off (the app keeps a
