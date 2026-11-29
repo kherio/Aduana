@@ -10,6 +10,8 @@ import androidx.room.PrimaryKey
 import androidx.room.Query
 import androidx.room.Room
 import androidx.room.RoomDatabase
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
 import androidx.room.Update
 import kotlinx.coroutines.flow.Flow
 
@@ -30,13 +32,24 @@ data class Rule(
     val iface: String = "ANY",
     val action: String = "BLOCK",
     val enabled: Boolean = true,
-    val note: String = ""
+    val note: String = "",
+    /** Domain (and its subdomains) to match instead of [ip]; resolved to IPs when applying. */
+    val domain: String? = null,
+    /** Epoch millis after which the rule no longer applies (null = permanent). */
+    val expiresAt: Long? = null
 )
 
 /** "Block this app on this interface" rule created by the Apps tab switches. */
 fun isAppRule(r: Rule, pkg: String, iface: String): Boolean =
     r.pkg == pkg && r.ip == null && r.port == null &&
         r.proto == "ANY" && r.iface == iface && r.action == "BLOCK"
+
+val MIGRATION_1_2 = object : Migration(1, 2) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("ALTER TABLE rules ADD COLUMN domain TEXT")
+        db.execSQL("ALTER TABLE rules ADD COLUMN expiresAt INTEGER")
+    }
+}
 
 @Dao
 interface RuleDao {
@@ -56,7 +69,7 @@ interface RuleDao {
     suspend fun delete(rule: Rule)
 }
 
-@Database(entities = [Rule::class], version = 1, exportSchema = false)
+@Database(entities = [Rule::class], version = 2, exportSchema = false)
 abstract class AppDatabase : RoomDatabase() {
     abstract fun rules(): RuleDao
 
@@ -67,7 +80,7 @@ abstract class AppDatabase : RoomDatabase() {
         fun get(ctx: Context): AppDatabase = instance ?: synchronized(this) {
             instance ?: Room.databaseBuilder(
                 ctx.applicationContext, AppDatabase::class.java, "aduana.db"
-            ).build().also { instance = it }
+            ).addMigrations(MIGRATION_1_2).build().also { instance = it }
         }
     }
 }

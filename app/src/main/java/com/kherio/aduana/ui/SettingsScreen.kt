@@ -37,6 +37,8 @@ fun SettingsScreen(vm: MainViewModel) {
     val nflogOn by vm.nflogOn.collectAsState()
     val notifyOn by vm.notifyOn.collectAsState()
     val nflogState by vm.nflogState.collectAsState()
+    val domainsOn by vm.domainsOn.collectAsState()
+    val dnsState by vm.dnsState.collectAsState()
     val autoUpdate by vm.autoUpdate.collectAsState()
     val update by vm.updateState.collectAsState()
     val permLauncher = rememberLauncherForActivityResult(
@@ -84,6 +86,16 @@ fun SettingsScreen(vm: MainViewModel) {
             headlineContent = { Text("Captura NFLOG") },
             supportingContent = { Text("Registra conexiones cortas que el sondeo no ve · estado: $nflogState") },
             trailingContent = { Switch(checked = nflogOn, onCheckedChange = { vm.setNflog(it) }) }
+        )
+        ListItem(
+            headlineContent = { Text("Nombres de dominio") },
+            supportingContent = {
+                Text(
+                    "Lee las respuestas DNS para mostrar el dominio de cada IP y permitir reglas por dominio. " +
+                        "No ve el DNS cifrado (DNS privado / DoH) · estado: $dnsState"
+                )
+            },
+            trailingContent = { Switch(checked = domainsOn, onCheckedChange = { vm.setDomains(it) }) }
         )
         ListItem(
             headlineContent = { Text("Avisar de apps nuevas") },

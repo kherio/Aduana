@@ -11,7 +11,10 @@ import com.kherio.aduana.data.isAppRule
 import com.kherio.aduana.net.AppItem
 import com.kherio.aduana.net.Conn
 import com.kherio.aduana.net.IptablesEngine
+import com.kherio.aduana.net.DomainCache
 import com.kherio.aduana.net.LogEntry
+import com.kherio.aduana.net.TrafficStats
+import com.kherio.aduana.net.Usage
 import com.kherio.aduana.update.Updater
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -36,11 +39,17 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     val log: StateFlow<List<LogEntry>> = Engine.log
     val rootOk: StateFlow<Boolean?> = Engine.rootOk
     val nflogState: StateFlow<String> = Engine.nflogState
+    val dnsState: StateFlow<String> = Engine.dnsState
+    val domainVersion: StateFlow<Int> = Engine.domainVersion
 
     val apps = MutableStateFlow<List<AppItem>>(emptyList())
     val status = MutableStateFlow<String?>(null)
     val nflogOn = MutableStateFlow(Prefs.nflogEnabled(ctx))
     val notifyOn = MutableStateFlow(Prefs.notifyEnabled(ctx))
+    val domainsOn = MutableStateFlow(Prefs.domainsEnabled(ctx))
+    val groupLive = MutableStateFlow(Prefs.groupLive(ctx))
+    val traffic = MutableStateFlow<List<Usage>>(emptyList())
+    val trafficBusy = MutableStateFlow(false)
     val autoUpdate = MutableStateFlow(Prefs.autoUpdateEnabled(ctx))
     val updateState: StateFlow<Updater.State> = Updater.state
 
@@ -120,6 +129,38 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    fun setDomains(on: Boolean) {
+        Prefs.setDomainsEnabled(ctx, on)
+        domainsOn.value = on
+        viewModelScope.launch(Dispatchers.IO) {
+            applyRules() // adds / removes the DNS logging rule
+            Engine.restartReader()
+        }
+    }
+
+    fun setGroupLive(on: Boolean) {
+        Prefs.setGroupLive(ctx, on)
+        groupLive.value = on
+    }
+
+    /** days = 1 means since midnight; otherwise the last N days. */
+    fun loadTraffic(days: Int) {
+        viewModelScope.launch(Dispatchers.IO) {
+            trafficBusy.value = true
+            val now = System.currentTimeMillis()
+            val from = if (days <= 1) {
+                java.util.Calendar.getInstance().apply {
+                    set(java.util.Calendar.HOUR_OF_DAY, 0)
+                    set(java.util.Calendar.MINUTE, 0)
+                    set(java.util.Calendar.SECOND, 0)
+                    set(java.util.Calendar.MILLISECOND, 0)
+                }.timeInMillis
+            } else now - days * 86_400_000L
+            traffic.value = TrafficStats.query(ctx, from, now)
+            trafficBusy.value = false
+        }
+    }
+
     fun setNotify(on: Boolean) {
         Prefs.setNotifyEnabled(ctx, on)
         notifyOn.value = on
@@ -165,15 +206,32 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    /** mode 0: whole app; 1: app -> this destination; 2: any app -> this destination. */
-    fun blockConn(c: Conn, mode: Int) {
-        if (mode != 2 && c.pkg == null) return // never build an app rule without a package
+    /**
+     * mode 0: whole app; 1: app -> this destination; 2: any app -> this destination;
+     * 3: any app -> this domain; 4: app -> this domain. [durationMs] null = permanent.
+     */
+    fun blockConn(c: Conn, mode: Int, durationMs: Long? = null) {
+        if ((mode == 0 || mode == 1 || mode == 4) && c.pkg == null) return // never build an app rule without a package
+        val exp = durationMs?.let { System.currentTimeMillis() + it }
+        val domain = DomainCache.nameFor(c.remoteIp)
         val rule = when (mode) {
-            0 -> Rule(pkg = c.pkg)
-            1 -> Rule(pkg = c.pkg, proto = c.proto, ip = c.remoteIp, port = c.remotePort.toString())
-            else -> Rule(proto = c.proto, ip = c.remoteIp, port = c.remotePort.toString())
+            0 -> Rule(pkg = c.pkg, expiresAt = exp)
+            1 -> Rule(pkg = c.pkg, proto = c.proto, ip = c.remoteIp, port = c.remotePort.toString(), expiresAt = exp)
+            2 -> Rule(proto = c.proto, ip = c.remoteIp, port = c.remotePort.toString(), expiresAt = exp)
+            3 -> Rule(domain = domain ?: return, expiresAt = exp)
+            else -> Rule(pkg = c.pkg, domain = domain ?: return, expiresAt = exp)
         }
         addRule(rule)
+    }
+
+    /** Blocks a whole app (iface ANY / WIFI / MOBILE) for [durationMs] or permanently. */
+    fun blockApp(pkg: String, iface: String, durationMs: Long?) {
+        addRule(
+            Rule(
+                pkg = pkg, iface = iface, note = "app",
+                expiresAt = durationMs?.let { System.currentTimeMillis() + it }
+            )
+        )
     }
 
     private suspend fun applyRules() {

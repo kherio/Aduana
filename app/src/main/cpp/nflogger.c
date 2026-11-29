@@ -7,7 +7,10 @@
  *     <uid> <TCP|UDP|ICMP|IP<n>> <destination ip> <destination port>
  *
  * It prints "READY" once the group is bound. Errors go to stderr (exit code != 0).
- * Usage: nflogger [group]   (default group 17)
+ * Usage: nflogger [group] [raw]   (default group 17)
+ *
+ * In "raw" mode it prints "P <hex of the first 1500 bytes of the packet>" per packet instead
+ * (used to read DNS responses).
  */
 #include <arpa/inet.h>
 #include <errno.h>
@@ -125,6 +128,7 @@ static void emit(const uint8_t *pl, int plen, uint32_t uid) {
 
 int main(int argc, char **argv) {
     uint16_t group = argc > 1 ? (uint16_t)atoi(argv[1]) : 17;
+    int raw = argc > 2 && strcmp(argv[2], "raw") == 0;
 
     int fd = socket(AF_NETLINK, SOCK_RAW, NETLINK_NETFILTER);
     if (fd < 0) {
@@ -148,7 +152,7 @@ int main(int argc, char **argv) {
 
     struct nfulnl_msg_config_mode mode;
     memset(&mode, 0, sizeof(mode));
-    mode.copy_range = htonl(128);
+    mode.copy_range = htonl(raw ? 1500 : 128);
     mode.copy_mode = NFULNL_COPY_PACKET;
     cfg_or_die(fd, group, NFULA_CFG_MODE, &mode, sizeof(mode));
 
@@ -197,7 +201,14 @@ int main(int argc, char **argv) {
                 na = (struct nlattr *)((char *)na + adv);
                 alen -= adv;
             }
-            if (payload && has_uid) emit(payload, plen, uid);
+            if (payload && raw) {
+                fputs("P ", stdout);
+                for (int i = 0; i < plen; i++) printf("%02x", payload[i]);
+                fputc('\n', stdout);
+                fflush(stdout);
+            } else if (payload && has_uid) {
+                emit(payload, plen, uid);
+            }
         }
     }
 }

@@ -21,7 +21,8 @@ data class LogEntry(
     val label: String,
     val pkg: String?,
     val proto: String,
-    val remote: String
+    val remote: String,
+    val ip: String = ""
 )
 
 data class AppItem(val pkg: String, val label: String)

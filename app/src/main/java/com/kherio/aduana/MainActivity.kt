@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.DateRange
+import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.Refresh
@@ -50,6 +51,7 @@ import com.kherio.aduana.ui.LiveScreen
 import com.kherio.aduana.ui.LogScreen
 import com.kherio.aduana.ui.RulesScreen
 import com.kherio.aduana.ui.SettingsScreen
+import com.kherio.aduana.ui.TrafficScreen
 import com.kherio.aduana.ui.UpdateBar
 
 class MainActivity : ComponentActivity() {
@@ -102,6 +104,7 @@ private fun Root(vm: MainViewModel) {
         "En vivo" to Icons.Filled.Refresh,
         "Apps" to Icons.Filled.Menu,
         "Reglas" to Icons.Filled.Lock,
+        "Tráfico" to Icons.Filled.Info,
         "Registro" to Icons.Filled.DateRange,
         "Ajustes" to Icons.Filled.Settings
     )
@@ -137,7 +140,8 @@ private fun Root(vm: MainViewModel) {
                         0 -> LiveScreen(vm)
                         1 -> AppsScreen(vm)
                         2 -> RulesScreen(vm)
-                        3 -> LogScreen(vm)
+                        3 -> TrafficScreen(vm)
+                        4 -> LogScreen(vm)
                         else -> SettingsScreen(vm)
                     }
                 }

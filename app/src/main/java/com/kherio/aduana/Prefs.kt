@@ -10,6 +10,12 @@ object Prefs {
     fun nflogEnabled(c: Context): Boolean = sp(c).getBoolean("nflog", true)
     fun setNflogEnabled(c: Context, v: Boolean) = sp(c).edit().putBoolean("nflog", v).apply()
 
+    fun domainsEnabled(c: Context): Boolean = sp(c).getBoolean("domains", true)
+    fun setDomainsEnabled(c: Context, v: Boolean) = sp(c).edit().putBoolean("domains", v).apply()
+
+    fun groupLive(c: Context): Boolean = sp(c).getBoolean("group_live", true)
+    fun setGroupLive(c: Context, v: Boolean) = sp(c).edit().putBoolean("group_live", v).apply()
+
     fun notifyEnabled(c: Context): Boolean = sp(c).getBoolean("notify", false)
     fun setNotifyEnabled(c: Context, v: Boolean) = sp(c).edit().putBoolean("notify", v).apply()
 

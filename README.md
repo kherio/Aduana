@@ -9,6 +9,17 @@ Kotlin + Jetpack Compose + Room + [libsu](https://github.com/topjohnwu/libsu).
 
 - **Live**: every active outbound TCP/UDP connection, mapped to the app that owns it
   (read from `/proc/net/{tcp,tcp6,udp,udp6}` through a root shell, refreshed every 2 s).
+  Can be **grouped by app** (connections, destinations, TCP/UDP counts; tap to expand; block a whole
+  app from the header).
+- **Domain names**: DNS responses are copied to a second NFLOG group (18) and parsed, so each IP is
+  shown with the domain the device asked for, and rules can match a **domain and its subdomains**
+  (resolved to IPs when applied and re-applied when a new address for it is seen). Encrypted DNS
+  (Private DNS / DoT / DoH) is not visible; turn it off for the names to appear.
+- **Temporary blocks**: any block can last 15 min, 1 h, 8 h, 24 h or be permanent. Expiry is enforced
+  in the kernel script itself (a guard on each rule plus a small root watcher that re-runs it), so it
+  works with the app closed and after a reboot.
+- **Traffic**: per-app download/upload, split Wi-Fi / mobile, for today / 7 / 30 days (Android
+  NetworkStats; the usage-access permission is granted through root automatically).
 - **Apps**: per-app block switches for Wi-Fi and mobile data.
 - **Rules**: block/allow by app, IP/CIDR, port or port range, protocol and interface.
   Created manually or straight from a live connection ("Block").
@@ -38,7 +49,7 @@ Kotlin + Jetpack Compose + Room + [libsu](https://github.com/topjohnwu/libsu).
 
 ## Limitations / roadmap
 
-- No domain names yet (IP only) → planned: local VPN mode for DNS/SNI-based rules.
+- Domain rules are IP-based under the hood (CDN addresses shared with other sites are blocked too).
 - No URL-path filtering (would require TLS interception).
 - Notifications are *after the fact* (the first connection is not held back).
 - NFLOG helper is arm64 only and needs `CONFIG_NETFILTER_NETLINK_LOG` + `xt_NFLOG` + `xt_conntrack`
