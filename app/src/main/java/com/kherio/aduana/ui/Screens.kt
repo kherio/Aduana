@@ -137,31 +137,37 @@ fun LiveScreen(vm: MainViewModel) {
         }
     }
 
+    var dur by remember { mutableStateOf<Long?>(null) }
+    LaunchedEffect(target == null && blockApp == null) {
+        if (target == null && blockApp == null) dur = null
+    }
+
     target?.let { c ->
         AlertDialog(
             onDismissRequest = { target = null },
             title = { Text("Bloquear") },
             text = {
-                Column {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    DurationRow(dur) { dur = it }
                     if (c.pkg != null) {
-                        TextButton(onClick = { vm.blockConn(c, 0); target = null }) {
+                        TextButton(onClick = { vm.blockConn(c, 0, dur); target = null }) {
                             Text("Toda la red de ${c.label}")
                         }
-                        TextButton(onClick = { vm.blockConn(c, 1); target = null }) {
+                        TextButton(onClick = { vm.blockConn(c, 1, dur); target = null }) {
                             Text("${c.label} → ${c.remote()}")
                         }
                     }
-                    TextButton(onClick = { vm.blockConn(c, 2); target = null }) {
+                    TextButton(onClick = { vm.blockConn(c, 2, dur); target = null }) {
                         Text("Cualquier app → ${c.remote()}")
                     }
                     val dom = c.host?.let { IptablesEngine.normalizeDomain(it) }
                     if (dom != null) {
                         if (c.pkg != null) {
-                            TextButton(onClick = { vm.blockConn(c, 3); target = null }) {
+                            TextButton(onClick = { vm.blockConn(c, 3, dur); target = null }) {
                                 Text("${c.label} → dominio $dom")
                             }
                         }
-                        TextButton(onClick = { vm.blockConn(c, 4); target = null }) {
+                        TextButton(onClick = { vm.blockConn(c, 4, dur); target = null }) {
                             Text("Cualquier app → dominio $dom")
                         }
                     }
@@ -176,9 +182,14 @@ fun LiveScreen(vm: MainViewModel) {
         AlertDialog(
             onDismissRequest = { blockApp = null },
             title = { Text("¿Bloquear ${c.label}?") },
-            text = { Text("Se cortará toda su red (Wi-Fi y datos). Puedes deshacerlo en Apps o Reglas.") },
+            text = {
+                Column {
+                    Text("Se cortará toda su red (Wi-Fi y datos). Puedes deshacerlo en Apps o Reglas.")
+                    DurationRow(dur) { dur = it }
+                }
+            },
             confirmButton = {
-                TextButton(onClick = { vm.blockConn(c, 0); blockApp = null }) { Text("Bloquear") }
+                TextButton(onClick = { vm.blockConn(c, 0, dur); blockApp = null }) { Text("Bloquear") }
             },
             dismissButton = { TextButton(onClick = { blockApp = null }) { Text("Cancelar") } }
         )
@@ -351,7 +362,34 @@ private fun describe(r: Rule, names: Map<String, String>): String {
     val dest = (r.domain?.let { "dominio $it" } ?: r.ip ?: "cualquier IP") +
         (r.port?.let { ":$it" } ?: "")
     val screen = if (r.screenOffOnly) " · pantalla apagada" else ""
-    return "$verb · $who · $dest · ${r.proto} · ${r.iface}$screen"
+    val until = r.expiresAt?.let {
+        if (it <= System.currentTimeMillis()) " · expirada"
+        else " · hasta " + SimpleDateFormat("d MMM HH:mm", Locale.getDefault()).format(Date(it))
+    } ?: ""
+    return "$verb · $who · $dest · ${r.proto} · ${r.iface}$screen$until"
+}
+
+private val DURATIONS: List<Pair<String, Long?>> = listOf(
+    "Permanente" to null,
+    "15 min" to 15 * 60_000L,
+    "1 h" to 3_600_000L,
+    "8 h" to 8 * 3_600_000L,
+    "24 h" to 24 * 3_600_000L
+)
+
+@Composable
+private fun DurationRow(selected: Long?, onSelect: (Long?) -> Unit) {
+    Column {
+        Text("Duración", style = MaterialTheme.typography.labelMedium)
+        Row(
+            Modifier.horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            DURATIONS.forEach { (label, ms) ->
+                FilterChip(selected = ms == selected, onClick = { onSelect(ms) }, label = { Text(label) })
+            }
+        }
+    }
 }
 
 @Composable
@@ -382,6 +420,7 @@ private fun AddRuleDialog(apps: List<AppItem>, onDismiss: () -> Unit, onAdd: (Ru
     var port by remember { mutableStateOf("") }
     var domain by remember { mutableStateOf("") }
     var screenOff by remember { mutableStateOf(false) }
+    var dur by remember { mutableStateOf<Long?>(null) }
     var proto by remember { mutableStateOf("ANY") }
     var iface by remember { mutableStateOf("ANY") }
     var action by remember { mutableStateOf("BLOCK") }
@@ -431,6 +470,7 @@ private fun AddRuleDialog(apps: List<AppItem>, onDismiss: () -> Unit, onAdd: (Ru
                 ChipRow("Acción", listOf("BLOCK", "ALLOW"), action) { action = it }
                 ChipRow("Protocolo", listOf("ANY", "TCP", "UDP"), proto) { proto = it }
                 ChipRow("Red", listOf("ANY", "WIFI", "MOBILE"), iface) { iface = it }
+                DurationRow(dur) { dur = it }
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text("Solo con la pantalla apagada", modifier = Modifier.weight(1f))
                     Switch(checked = screenOff, onCheckedChange = { screenOff = it })
@@ -459,7 +499,8 @@ private fun AddRuleDialog(apps: List<AppItem>, onDismiss: () -> Unit, onAdd: (Ru
                             iface = iface,
                             action = action,
                             domain = IptablesEngine.normalizeDomain(domain),
-                            screenOffOnly = screenOff
+                            screenOffOnly = screenOff,
+                            expiresAt = dur?.let { System.currentTimeMillis() + it }
                         )
                     )
                 }

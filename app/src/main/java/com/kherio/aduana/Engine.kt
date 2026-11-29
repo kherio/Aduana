@@ -152,6 +152,22 @@ object Engine {
         }
     }
 
+    /** Deletes rules whose time is up and rebuilds the rest (the kernel side expires by itself). */
+    private suspend fun expireRules() {
+        try {
+            val dao = AppDatabase.get(app).rules()
+            val now = System.currentTimeMillis()
+            val dead = dao.allOnce().filter { it.expiresAt != null && it.expiresAt <= now }
+            if (dead.isEmpty()) return
+            dead.forEach { dao.delete(it) }
+            Firewall.requestApply(app, 500)
+        } catch (e: Exception) {
+            // database busy: try again on the next round
+        }
+    }
+
+    fun appFor(uid: Int): Pair<String?, String> = monitor.appFor(uid)
+
     /** Refreshes [counters] (call from a background thread). */
     fun refreshCounters() {
         counters.value = IptablesEngine.totalCounters(app)
@@ -166,6 +182,7 @@ object Engine {
                 if (rootOk.value != true) return@launch
                 var tick = 0
                 while (isActive) {
+                    if (tick % 8 == 0) expireRules()
                     poll()
                     if (tick++ % 3 == 0) refreshCounters()
                     delay(2000)
