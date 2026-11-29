@@ -1,7 +1,15 @@
 package com.kherio.aduana
 
+import android.content.BroadcastReceiver
 import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.os.Build
+import android.os.PowerManager
 import com.kherio.aduana.data.AppDatabase
+import com.kherio.aduana.data.HostRow
+import com.kherio.aduana.data.LogRow
+import com.kherio.aduana.net.Listener
 import com.kherio.aduana.net.Conn
 import com.kherio.aduana.net.ConnectionMonitor
 import com.kherio.aduana.net.IptablesEngine
@@ -19,7 +27,9 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import java.io.File
+import java.net.InetAddress
 import java.util.Collections
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 
 /**
@@ -29,6 +39,8 @@ import java.util.concurrent.Executors
  * [acquire] (the visible UI and/or the foreground service).
  */
 object Engine {
+    private const val DAY_MS = 24 * 60 * 60 * 1000L
+
     private lateinit var app: Context
     private lateinit var monitor: ConnectionMonitor
 
@@ -41,6 +53,19 @@ object Engine {
     val log = MutableStateFlow<List<LogEntry>>(emptyList())
     val rootOk = MutableStateFlow<Boolean?>(null)
     val nflogState = MutableStateFlow("off")
+    val listeners = MutableStateFlow<List<Listener>>(emptyList())
+
+    /** Packets matched per rule id (see IptablesEngine.totalCounters; STRICT_ID = strict mode). */
+    val counters = MutableStateFlow<Map<Long, Long>>(emptyMap())
+
+    /** IP -> host name learned from SNI / DNS captures. */
+    private val hosts = ConcurrentHashMap<String, String>()
+
+    @Volatile
+    private var domainRules: List<String> = emptyList()
+
+    @Volatile
+    private var hasScreenOffRules = false
 
     private val seen = Collections.synchronizedSet(HashSet<String>())
     private var refs = 0
@@ -52,7 +77,84 @@ object Engine {
         if (!::app.isInitialized) {
             app = ctx.applicationContext
             monitor = ConnectionMonitor(app)
+            val db = AppDatabase.get(app)
+            scope.launch {
+                db.log().prune(System.currentTimeMillis() - Prefs.retentionDays(app) * DAY_MS)
+                db.hosts().prune(System.currentTimeMillis() - 14 * DAY_MS)
+                db.hosts().recent(5000).forEach { hosts.putIfAbsent(it.ip, it.host) }
+            }
+            scope.launch {
+                db.rules().all().collect { rules ->
+                    domainRules = rules.filter { it.enabled }
+                        .mapNotNull { r -> r.domain?.let { IptablesEngine.normalizeDomain(it) } }
+                        .distinct()
+                    hasScreenOffRules = rules.any { it.enabled && it.screenOffOnly }
+                }
+            }
+            registerScreenReceiver()
         }
+    }
+
+    /** Screen-off rules are added / removed when the screen state changes. */
+    private fun registerScreenReceiver() {
+        val r = object : BroadcastReceiver() {
+            override fun onReceive(c: Context, i: Intent) {
+                if (!hasScreenOffRules) return
+                // Keep the CPU awake long enough to rewrite the rules.
+                val wl = c.getSystemService(PowerManager::class.java)
+                    .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "aduana:screen")
+                wl.acquire(20_000)
+                Firewall.requestApply(c, 300)
+            }
+        }
+        val f = IntentFilter().apply {
+            addAction(Intent.ACTION_SCREEN_OFF)
+            addAction(Intent.ACTION_SCREEN_ON)
+        }
+        if (Build.VERSION.SDK_INT >= 33) {
+            app.registerReceiver(r, f, Context.RECEIVER_NOT_EXPORTED)
+        } else {
+            app.registerReceiver(r, f)
+        }
+    }
+
+    // ---- host names ----------------------------------------------------------------------
+
+    private fun norm(ip: String): String {
+        if (':' !in ip) return ip
+        return try {
+            InetAddress.getByName(ip).hostAddress ?: ip
+        } catch (e: Exception) {
+            ip
+        }
+    }
+
+    fun hostOf(ip: String): String? = hosts[norm(ip)]
+
+    /** IPs known (learned) for [domain] or any of its sub-domains. */
+    fun ipsForDomain(domain: String): List<String> {
+        val suffix = ".$domain"
+        return hosts.entries.filter { it.value == domain || it.value.endsWith(suffix) }.map { it.key }
+    }
+
+    private fun onHost(rawIp: String, host: String) {
+        val ip = norm(rawIp)
+        if (hosts.put(ip, host) == host) return
+        val now = System.currentTimeMillis()
+        val db = AppDatabase.get(app)
+        scope.launch {
+            db.hosts().upsert(HostRow(ip, host, now))
+            db.log().fillHost(ip, host, now - 5 * 60_000L)
+        }
+        // A learned IP of a domain with a rule: add it to the firewall.
+        if (domainRules.any { host == it || host.endsWith(".$it") }) {
+            Firewall.requestApply(app, 2500)
+        }
+    }
+
+    /** Refreshes [counters] (call from a background thread). */
+    fun refreshCounters() {
+        counters.value = IptablesEngine.totalCounters(app)
     }
 
     @Synchronized
@@ -62,8 +164,10 @@ object Engine {
             pollJob = scope.launch {
                 rootOk.value = Shell.getShell().isRoot
                 if (rootOk.value != true) return@launch
+                var tick = 0
                 while (isActive) {
                     poll()
+                    if (tick++ % 3 == 0) refreshCounters()
                     delay(2000)
                 }
             }
@@ -103,12 +207,15 @@ object Engine {
             return
         }
         // Make sure the NFLOG rule is installed (e.g. rules from an older version).
-        if (!IptablesEngine.hasNflogRule()) {
-            IptablesEngine.apply(app, AppDatabase.get(app).rules().allOnce(), true)
-        }
+        val capture = Prefs.captureHosts(app)
+        if (!IptablesEngine.hasNflogRules(capture)) Firewall.applyNow(app)
         nflogState.value = "iniciando…"
         val r = NflogReader(
-            helper.absolutePath, IptablesEngine.NFLOG_GROUP, ::onNflog
+            helper.absolutePath,
+            IptablesEngine.NFLOG_GROUP,
+            if (capture) IptablesEngine.SNI_GROUP else 0,
+            if (capture) IptablesEngine.DNS_GROUP else 0,
+            ::onNflog, ::onHost
         ) { nflogState.value = it }
         reader = r
         r.start()
@@ -122,22 +229,29 @@ object Engine {
 
     private fun poll() {
         val snap = monitor.snapshot()
-        connections.value = snap
-        snap.forEach { record(it) }
+        val conns = snap.conns.map { it.copy(host = hostOf(it.remoteIp)) }
+        connections.value = conns
+        listeners.value = snap.listeners
+        conns.forEach { record(it) }
     }
 
     private fun onNflog(uid: Int, proto: String, ip: String, port: Int) {
         val (pkg, label) = monitor.appFor(uid)
-        record(Conn(proto, uid, pkg, label, ip, port, "NEW"))
+        record(Conn(proto, uid, pkg, label, ip, port, "NEW", hostOf(ip)))
     }
 
     /** Logs a connection the first time it is seen and raises the "new app" notification. */
     private fun record(c: Conn) {
+        if (seen.size > 50_000) seen.clear()
         if (!seen.add(c.key)) return
-        val entry = LogEntry(
-            System.currentTimeMillis(), c.label, c.pkg, c.proto, c.remote()
-        )
+        val now = System.currentTimeMillis()
+        val entry = LogEntry(now, c.label, c.pkg, c.proto, c.display())
         log.update { (listOf(entry) + it).take(500) }
+        val row = LogRow(
+            time = now, label = c.label, pkg = c.pkg, proto = c.proto,
+            ip = norm(c.remoteIp), port = c.remotePort, host = c.host
+        )
+        scope.launch { AppDatabase.get(app).log().insert(row) }
 
         val pkg = c.pkg
         if (pkg != null && c.uid >= 10000 && pkg != app.packageName &&

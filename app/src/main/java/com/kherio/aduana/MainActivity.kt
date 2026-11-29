@@ -17,6 +17,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.DateRange
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Menu
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -48,6 +49,7 @@ import androidx.compose.ui.unit.dp
 import com.kherio.aduana.ui.AppsScreen
 import com.kherio.aduana.ui.LiveScreen
 import com.kherio.aduana.ui.LogScreen
+import com.kherio.aduana.ui.PortsScreen
 import com.kherio.aduana.ui.RulesScreen
 import com.kherio.aduana.ui.SettingsScreen
 import com.kherio.aduana.ui.UpdateBar
@@ -103,6 +105,7 @@ private fun Root(vm: MainViewModel) {
         "Apps" to Icons.Filled.Menu,
         "Reglas" to Icons.Filled.Lock,
         "Registro" to Icons.Filled.DateRange,
+        "Puertos" to Icons.Filled.Search,
         "Ajustes" to Icons.Filled.Settings
     )
 
@@ -138,6 +141,7 @@ private fun Root(vm: MainViewModel) {
                         1 -> AppsScreen(vm)
                         2 -> RulesScreen(vm)
                         3 -> LogScreen(vm)
+                        4 -> PortsScreen(vm)
                         else -> SettingsScreen(vm)
                     }
                 }

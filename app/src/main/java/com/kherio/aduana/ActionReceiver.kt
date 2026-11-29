@@ -6,7 +6,7 @@ import android.content.Context
 import android.content.Intent
 import com.kherio.aduana.data.AppDatabase
 import com.kherio.aduana.data.Rule
-import com.kherio.aduana.net.IptablesEngine
+import com.kherio.aduana.data.isAppRule
 import kotlinx.coroutines.runBlocking
 import kotlin.concurrent.thread
 
@@ -25,12 +25,9 @@ class ActionReceiver : BroadcastReceiver() {
             try {
                 runBlocking {
                     val dao = AppDatabase.get(ctx).rules()
-                    val exists = dao.allOnce().any {
-                        it.pkg == pkg && it.ip == null && it.port == null &&
-                            it.proto == "ANY" && it.iface == "ANY" && it.action == "BLOCK"
-                    }
+                    val exists = dao.allOnce().any { isAppRule(it, pkg, "ANY") }
                     if (!exists) dao.insert(Rule(pkg = pkg, note = "notificación"))
-                    IptablesEngine.apply(ctx, dao.allOnce(), Prefs.nflogEnabled(ctx))
+                    Firewall.applyNow(ctx)
                 }
             } finally {
                 pending.finish()

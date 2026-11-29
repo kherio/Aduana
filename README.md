@@ -12,7 +12,22 @@ Kotlin + Jetpack Compose + Room + [libsu](https://github.com/topjohnwu/libsu).
 - **Apps**: per-app block switches for Wi-Fi and mobile data.
 - **Rules**: block/allow by app, IP/CIDR, port or port range, protocol and interface.
   Created manually or straight from a live connection ("Block").
-- **Log**: first time each connection was seen.
+- **Log**: persistent history (Room, 30 days) of the first time each connection was seen, with
+  search by app / domain / IP, day filters (today, yesterday, 7/30 days, all) and **CSV export**
+  to the Downloads folder.
+- **Per-rule counters**: the Rules tab shows how many packets each rule has blocked/allowed
+  (iptables counters, accumulated across re-applies, resettable).
+- **Domain names without a VPN**: NFLOG also captures the TLS SNI of outbound HTTPS connections and
+  incoming DNS answers (UDP/53), so connections show their host name. **Domain rules** block a
+  domain (and its sub-domains) by resolving it and by every IP learned for it; the firewall is
+  re-applied automatically when a new IP shows up. Limits: encrypted DNS (DoH/DoT) is not seen
+  (SNI still is), QUIC/HTTP3 has no SNI capture, and a shared CDN IP blocks every site behind it.
+- **Strict (whitelist) mode**: Apps tab / Settings switch / Quick Settings tile. Only apps marked
+  *Allow* (plus Aduana itself and system UIDs < 10000) can reach the network.
+- **Screen-off rules**: any rule can be limited to the time the screen is off (the app keeps a
+  foreground service while such rules exist).
+- **Ports tab**: sockets each app has open (TCP LISTEN / unconnected UDP), flagging the ones
+  reachable from the network vs. loopback-only.
 - **NFLOG capture**: a small native helper (`nflogger`, built in CI with the NDK and shipped as
   `libnflogger.so`) reads netfilter NFLOG over netlink, so even very short-lived connections are
   logged together with their UID. A rule `-m conntrack --ctstate NEW -j NFLOG` is added to the
@@ -38,12 +53,13 @@ Kotlin + Jetpack Compose + Room + [libsu](https://github.com/topjohnwu/libsu).
 
 ## Limitations / roadmap
 
-- No domain names yet (IP only) → planned: local VPN mode for DNS/SNI-based rules.
+- Domain rules are IP-based under the hood (see limits above); there is no DNS sinkhole.
 - No URL-path filtering (would require TLS interception).
 - Notifications are *after the fact* (the first connection is not held back).
 - NFLOG helper is arm64 only and needs `CONFIG_NETFILTER_NETLINK_LOG` + `xt_NFLOG` + `xt_conntrack`
   in the kernel; the Rules tab shows the helper state.
-- No auto-start of the background service at boot yet (rules themselves are restored at boot).
+- Counters only work when every iptables command applied cleanly (otherwise line numbers could
+  shift, so they are hidden).
 
 ## Releases
 

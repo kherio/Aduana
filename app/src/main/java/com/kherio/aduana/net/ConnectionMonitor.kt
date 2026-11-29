@@ -36,44 +36,62 @@ class ConnectionMonitor(ctx: Context) {
         }
     }
 
-    fun snapshot(): List<Conn> {
+    class Snapshot(val conns: List<Conn>, val listeners: List<Listener>)
+
+    fun snapshot(): Snapshot {
         val res = Shell.cmd(
             "for f in tcp tcp6 udp udp6; do echo \"#\$f\"; cat /proc/net/\$f; done"
         ).exec()
-        val out = ArrayList<Conn>()
+        val conns = ArrayList<Conn>()
+        val listeners = ArrayList<Listener>()
         var file = ""
         for (line in res.out) {
             if (line.startsWith("#")) {
                 file = line.substring(1)
                 continue
             }
-            parse(line, file)?.let { out.add(it) }
+            parse(line, file, conns, listeners)
         }
-        return out
-            .distinctBy { it.key }
-            .sortedWith(compareBy({ it.label.lowercase() }, { it.remoteIp }, { it.remotePort }))
+        return Snapshot(
+            conns
+                .distinctBy { it.key }
+                .sortedWith(compareBy({ it.label.lowercase() }, { it.remoteIp }, { it.remotePort })),
+            listeners
+                .distinctBy { "${it.proto}|${it.uid}|${it.localIp}|${it.localPort}" }
+                .sortedWith(compareBy({ it.label.lowercase() }, { it.localPort }))
+        )
     }
 
-    private fun parse(line: String, file: String): Conn? {
+    private fun parse(line: String, file: String, conns: MutableList<Conn>, listeners: MutableList<Listener>) {
         val p = line.trim().split(WS)
-        if (p.size < 10 || p[0] == "sl") return null
+        if (p.size < 10 || p[0] == "sl") return
         val v6 = file.endsWith("6")
         val proto = file.removeSuffix("6").uppercase()
 
-        val loc = addr(p[1], v6) ?: return null
-        val rem = addr(p[2], v6) ?: return null
-        if (rem.first.isAnyLocalAddress || rem.first.isLoopbackAddress) return null
-        if (loc.first.isLoopbackAddress) return null
-
+        val loc = addr(p[1], v6) ?: return
+        val rem = addr(p[2], v6) ?: return
         val st = p[3].uppercase()
-        // Skip listening sockets, closed sockets and TIME_WAIT (uid is always 0 there).
-        if (proto == "TCP" && (st == "0A" || st == "07" || st == "06")) return null
+        val uid = p[7].toIntOrNull() ?: return
+
+        // Listening TCP sockets (0A) and unconnected UDP sockets (remote port 0).
+        val listening = if (proto == "TCP") st == "0A" else rem.second == 0
+        if (listening) {
+            if (loc.second == 0) return
+            val (pkg, label) = appFor(uid)
+            val ip = loc.first.hostAddress ?: return
+            listeners += Listener(proto, uid, pkg, label, ip, loc.second, !loc.first.isLoopbackAddress)
+            return
+        }
+
+        if (rem.first.isAnyLocalAddress || rem.first.isLoopbackAddress) return
+        if (loc.first.isLoopbackAddress) return
+        // Skip closed sockets and TIME_WAIT (uid is always 0 there).
+        if (proto == "TCP" && (st == "07" || st == "06")) return
         val state = if (proto == "TCP") TCP_STATES[st] ?: st else "UDP"
 
-        val uid = p[7].toIntOrNull() ?: return null
-        val host = rem.first.hostAddress ?: return null
+        val host = rem.first.hostAddress ?: return
         val (pkg, label) = appFor(uid)
-        return Conn(proto, uid, pkg, label, host, rem.second, state)
+        conns += Conn(proto, uid, pkg, label, host, rem.second, state)
     }
 
     /**

@@ -6,11 +6,14 @@ import android.content.pm.PackageManager
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.kherio.aduana.data.AppDatabase
+import com.kherio.aduana.data.LogRow
 import com.kherio.aduana.data.Rule
 import com.kherio.aduana.data.isAppRule
+import com.kherio.aduana.data.isWhitelistRule
 import com.kherio.aduana.net.AppItem
 import com.kherio.aduana.net.Conn
 import com.kherio.aduana.net.IptablesEngine
+import com.kherio.aduana.net.Listener
 import com.kherio.aduana.net.LogEntry
 import com.kherio.aduana.update.Updater
 import kotlinx.coroutines.Dispatchers
@@ -36,6 +39,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     val log: StateFlow<List<LogEntry>> = Engine.log
     val rootOk: StateFlow<Boolean?> = Engine.rootOk
     val nflogState: StateFlow<String> = Engine.nflogState
+    val listeners: StateFlow<List<Listener>> = Engine.listeners
+    val counters: StateFlow<Map<Long, Long>> = Engine.counters
 
     val apps = MutableStateFlow<List<AppItem>>(emptyList())
     val status = MutableStateFlow<String?>(null)
@@ -43,6 +48,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     val notifyOn = MutableStateFlow(Prefs.notifyEnabled(ctx))
     val autoUpdate = MutableStateFlow(Prefs.autoUpdateEnabled(ctx))
     val liveGrouped = MutableStateFlow(Prefs.liveGrouped(ctx))
+    val captureOn = MutableStateFlow(Prefs.captureHosts(ctx))
+    val strictOn = MutableStateFlow(Prefs.strictMode(ctx))
     val updateState: StateFlow<Updater.State> = Updater.state
 
     private var acquired = false
@@ -126,6 +133,21 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    fun setCapture(on: Boolean) {
+        Prefs.setCaptureHosts(ctx, on)
+        captureOn.value = on
+        viewModelScope.launch(Dispatchers.IO) {
+            applyRules() // adds / removes the SNI and DNS rules
+            Engine.restartReader()
+        }
+    }
+
+    fun setStrict(on: Boolean) {
+        Prefs.setStrictMode(ctx, on)
+        strictOn.value = on
+        viewModelScope.launch(Dispatchers.IO) { applyRules() }
+    }
+
     fun setNotify(on: Boolean) {
         Prefs.setNotifyEnabled(ctx, on)
         notifyOn.value = on
@@ -135,7 +157,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             Prefs.seedKnown(ctx, known)
             MonitorService.start(ctx)
         } else {
-            MonitorService.stop(ctx)
+            viewModelScope.launch(Dispatchers.IO) { syncService() }
         }
     }
 
@@ -171,19 +193,80 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    /** mode 0: whole app; 1: app -> this destination; 2: any app -> this destination. */
+    /** Strict mode: adds / removes the app from the whitelist. */
+    fun setWhitelisted(pkg: String, allowed: Boolean) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val existing = dao.allOnce().filter { isWhitelistRule(it, pkg) }
+            if (allowed && existing.isEmpty()) {
+                dao.insert(Rule(pkg = pkg, action = "ALLOW", note = "whitelist"))
+            }
+            if (!allowed) existing.forEach { dao.delete(it) }
+            applyRules()
+        }
+    }
+
+    /**
+     * mode 0: whole app; 1: app -> this destination; 2: any app -> this destination;
+     * 3: app -> this domain; 4: any app -> this domain.
+     */
     fun blockConn(c: Conn, mode: Int) {
-        if (mode != 2 && c.pkg == null) return // never build an app rule without a package
+        if (mode != 2 && mode != 4 && c.pkg == null) return // never build an app rule without a package
+        val dom = c.host?.let { IptablesEngine.normalizeDomain(it) }
+        if ((mode == 3 || mode == 4) && dom == null) return
         val rule = when (mode) {
             0 -> Rule(pkg = c.pkg)
             1 -> Rule(pkg = c.pkg, proto = c.proto, ip = c.remoteIp, port = c.remotePort.toString())
-            else -> Rule(proto = c.proto, ip = c.remoteIp, port = c.remotePort.toString())
+            2 -> Rule(proto = c.proto, ip = c.remoteIp, port = c.remotePort.toString())
+            3 -> Rule(pkg = c.pkg, domain = dom, note = "dominio")
+            else -> Rule(domain = dom, note = "dominio")
         }
         addRule(rule)
     }
 
+    /** Fresh domain resolution when a rule with a domain is added or re-applied. */
     private suspend fun applyRules() {
-        status.value = IptablesEngine.apply(ctx, dao.allOnce(), Prefs.nflogEnabled(ctx)).message
+        status.value = Firewall.applyNow(ctx, freshResolve = true).message
+        Engine.refreshCounters()
+        syncService()
+    }
+
+    /** Screen-off rules need the process alive while the screen is off. */
+    private suspend fun syncService() {
+        val rules = dao.allOnce()
+        if (Firewall.needsService(ctx, rules)) MonitorService.start(ctx)
+        else if (!Prefs.notifyEnabled(ctx)) MonitorService.stop(ctx)
+    }
+
+    fun resetCounters() {
+        viewModelScope.launch(Dispatchers.IO) {
+            applyRules() // flushes the live counters into the saved ones...
+            Prefs.resetRuleCounts(ctx) // ...which are then cleared
+            Engine.refreshCounters()
+        }
+    }
+
+    // ---- history -------------------------------------------------------------------------
+
+    private val logDao = AppDatabase.get(ctx).log()
+
+    suspend fun searchLog(q: String, from: Long, to: Long): List<LogRow> =
+        logDao.search(q.trim(), from, to, 1000)
+
+    fun clearLog() {
+        viewModelScope.launch(Dispatchers.IO) {
+            logDao.clear()
+            status.value = "Historial borrado"
+        }
+    }
+
+    fun exportCsv(rows: List<LogRow>) {
+        viewModelScope.launch(Dispatchers.IO) {
+            status.value = try {
+                "Exportado en Descargas: " + CsvExport.save(ctx, rows)
+            } catch (e: Exception) {
+                "No se pudo exportar: ${e.message}"
+            }
+        }
     }
 
     fun panic() {

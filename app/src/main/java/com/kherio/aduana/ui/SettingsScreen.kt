@@ -38,6 +38,8 @@ fun SettingsScreen(vm: MainViewModel) {
     val notifyOn by vm.notifyOn.collectAsState()
     val nflogState by vm.nflogState.collectAsState()
     val autoUpdate by vm.autoUpdate.collectAsState()
+    val captureOn by vm.captureOn.collectAsState()
+    val strictOn by vm.strictOn.collectAsState()
     val update by vm.updateState.collectAsState()
     val permLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
@@ -86,6 +88,15 @@ fun SettingsScreen(vm: MainViewModel) {
             trailingContent = { Switch(checked = nflogOn, onCheckedChange = { vm.setNflog(it) }) }
         )
         ListItem(
+            headlineContent = { Text("Nombres de dominio (SNI / DNS)") },
+            supportingContent = {
+                Text("Muestra el dominio de cada conexión y permite bloquear por dominio. Requiere la captura NFLOG")
+            },
+            trailingContent = {
+                Switch(checked = captureOn && nflogOn, enabled = nflogOn, onCheckedChange = { vm.setCapture(it) })
+            }
+        )
+        ListItem(
             headlineContent = { Text("Avisar de apps nuevas") },
             supportingContent = {
                 Text("Notificación con Bloquear / Permitir la primera vez que una app se conecta (usa un servicio en segundo plano)")
@@ -102,6 +113,20 @@ fun SettingsScreen(vm: MainViewModel) {
                     }
                 )
             }
+        )
+        HorizontalDivider()
+
+        Text(
+            "Modo estricto",
+            style = MaterialTheme.typography.titleSmall,
+            modifier = Modifier.padding(start = 16.dp, top = 12.dp)
+        )
+        ListItem(
+            headlineContent = { Text("Lista blanca") },
+            supportingContent = {
+                Text("Solo salen a la red las apps permitidas en la pestaña Apps. También en el panel de ajustes rápidos (añade el icono «Modo estricto»)")
+            },
+            trailingContent = { Switch(checked = strictOn, onCheckedChange = { vm.setStrict(it) }) }
         )
         HorizontalDivider()
 
